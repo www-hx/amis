@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Gravity -- 通用 MIS 平台</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+    <link rel="stylesheet" href="sdk/sdk.css" />
+    <link rel="stylesheet" href="sdk/helper.css" />
+    <link rel="stylesheet" href="sdk/iconfont.css" />
+    <style>
+      html, body, .app-wrapper { position: relative; width: 100%; height: 100%; margin: 0; padding: 0; }
+      #loading { display: flex; align-items: center; justify-content: center; height: 100vh; font-size: 18px; color: #666; }
+    </style>
+  </head>
+  <body>
+    <div id="root" class="app-wrapper"><div id="loading">加载中...</div></div>
+    <script src="sdk/sdk.js"></script>
+    <script>
+      var STORAGE_KEY = 'amis_pages_v2';
+      var EDITOR_URL = '/examples/editor.html';
+
+      // ==================== 数据层 ====================
+      function getPages() {
+        try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
+        catch (e) { return []; }
+      }
+      function savePages(pages) { localStorage.setItem(STORAGE_KEY, JSON.stringify(pages)); }
+      function getNextId() {
+        var pages = getPages();
+        return pages.length === 0 ? 1 : Math.max.apply(null, pages.map(function(p) { return p.id; })) + 1;
+      }
+
+      function getDescendantIds(pages, parentId) {
+        var ids = [];
+        pages.filter(function(p) { return (p.parentId || 0) === parentId; }).forEach(function(p) {
+          ids.push(p.id);
+          ids = ids.concat(getDescendantIds(pages, p.id));
+        });
+        return ids;
+      }
+
+      function getParentLabel(pages, parentId) {
+        if (!parentId) return '顶级';
+        var p = pages.find(function(x) { return x.id === parentId; });
+        return p ? p.label : '顶级';
+      }
+
+      function buildFolderPath(pages, pageId) {
+        var parts = [];
+        var cur = pages.find(function(p) { return p.id === pageId; });
+        while (cur) {
+          parts.unshift(cur.url_key);
+          cur = cur.parentId ? pages.find(function(p) { return p.id === cur.parentId; }) : null;
+        }
+        return '/' + parts.join('/');
+      }
+
+      // ==================== 树形导航构建 ====================
+      function buildTree(pages, parentId) {
+        parentId = parentId || 0;
+        return pages
+          .filter(function(p) { return (p.parentId || 0) === parentId && !p.hidden; })
+          .sort(function(a, b) { return (a.sort || 0) - (b.sort || 0); })
+          .map(function(p) {
+            var node = { id: p.id, label: p.label, icon: p.icon, url_key: p.url_key, isFolder: p.isFolder };
+            if (p.isFolder) { node.children = buildTree(pages, p.id); }
+            else { node.schema = p.schema; }
+            return node;
+          });
+      }
+
+      function treeToAmisPages(nodes, parentPath) {
+        parentPath = parentPath || '';
+        var result = [];
+        nodes.forEach(function(node) {
+          if (node.isFolder) {
+            result.push({
+              label: node.label,
+              icon: node.icon || 'fa fa-folder',
+              children: treeToAmisPages(node.children || [], parentPath + '/' + node.url_key)
+            });
+          } else {
+            var schema;
+            try { schema = JSON.parse(node.schema || '{}'); }
+            catch (e) { schema = { type: 'page', title: node.label, body: '配置解析失败' }; }
+            var wrappedSchema = {
+              type: 'page',
+              title: schema.title || node.label,
+              toolbar: [
+                { type: 'button', label: '可视化编辑', level: 'primary', icon: 'fa fa-paint-brush',
+                  actionType: 'custom',
+                  onClick: (function(nid) { return function() { openVisualEditor(nid); }; })(node.id) },
+                { type: 'button', label: '刷新', level: 'default', icon: 'fa fa-refresh',
+                  actionType: 'custom', onClick: function() { location.reload(); } }
+              ],
+              body: schema.body || ''
+            };
+            result.push({
+              label: node.label,
+              icon: node.icon || 'fa fa-file-o',
+              url: parentPath + '/' + node.url_key,
+              schema: wrappedSchema
+            });
+          }
+        });
+        return result;
+      }
+
+      function openVisualEditor(pageId) {
+        var pages = getPages();
+        var page = pages.find(function(p) { return p.id === pageId; });
+        if (!page) return;
+        try {
+          JSON.parse(page.schema);
+          window.open(location.origin + EDITOR_URL + '?id=' + pageId + '&key=' + STORAGE_KEY, '_blank');
+        } catch (e) { alert('JSON 解析失败: ' + e.message); }
+      }
+
+      // ==================== 初始化示例数据 ====================
+      if (getPages().length === 0) {
+        var now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+        savePages([
+          { id: 1, label: '内容运营', icon: '', url_key: 'cop', isFolder: true, parentId: 0, sort: 1, hidden: false, creator: 'admin', createdAt: now, description: '' },
+          { id: 2, label: '用户管理', icon: 'fa fa-user', url_key: 'user', isFolder: true, parentId: 1, sort: 1, hidden: false, creator: 'admin', createdAt: now, description: '' },
+          { id: 3, label: '用户后台', icon: 'fa fa-user-o', url_key: 'userList', isFolder: false, parentId: 2, sort: 1, hidden: false, creator: 'admin', createdAt: now, description: '用户数据管理',
+            schema: JSON.stringify({ type: 'page', title: '用户后台', body: { type: 'crud', draggable: true, bulkActions: [], data: { items: [
+              { id: 1, name: '张三', email: 'zhang@example.com', role: '管理员', status: '启用' },
+              { id: 2, name: '李四', email: 'li@example.com', role: '编辑', status: '启用' },
+              { id: 3, name: '王五', email: 'wang@example.com', role: '访客', status: '禁用' }
+            ]}, columns: [{ name: 'id', label: 'ID' }, { name: 'name', label: '姓名' }, { name: 'email', label: '邮箱' }, { name: 'role', label: '角色' }, { name: 'status', label: '状态' }] } }, null, 2)
+          },
+          { id: 4, label: '国家开关配置', icon: 'fa fa-globe', url_key: 'country_switch', isFolder: false, parentId: 2, sort: 2, hidden: false, creator: 'admin', createdAt: now, description: '',
+            schema: JSON.stringify({ type: 'page', title: '国家开关配置', body: '国家开关配置页面内容' }, null, 2)
+          },
+          { id: 5, label: 'Feed帖子', icon: 'fa fa-th-list', url_key: 'feed', isFolder: true, parentId: 1, sort: 2, hidden: false, creator: 'admin', createdAt: now, description: '' },
+          { id: 6, label: '投稿后台', icon: 'fa fa-list', url_key: 'feedList', isFolder: false, parentId: 5, sort: 1, hidden: false, creator: 'admin', createdAt: now, description: '',
+            schema: JSON.stringify({ type: 'page', title: '投稿后台', body: '投稿管理页面' }, null, 2)
+          },
+          { id: 7, label: '推送管理', icon: 'fa fa-paper-plane-o', url_key: 'push', isFolder: true, parentId: 1, sort: 3, hidden: false, creator: 'admin', createdAt: now, description: '' },
+          { id: 8, label: '小助手推送', icon: 'fa fa-commenting', url_key: 'pushList', isFolder: false, parentId: 7, sort: 1, hidden: false, creator: 'admin', createdAt: now, description: '',
+            schema: JSON.stringify({ type: 'page', title: '小助手推送', body: '推送管理页面' }, null, 2)
+          },
+          { id: 9, label: '审核风控', icon: '', url_key: 'rw', isFolder: true, parentId: 0, sort: 2, hidden: false, creator: 'admin', createdAt: now, description: '' },
+          { id: 10, label: '举报管理', icon: 'fa fa-hand-paper-o', url_key: 'rp', isFolder: true, parentId: 9, sort: 1, hidden: false, creator: 'admin', createdAt: now, description: '' },
+          { id: 11, label: '举报历史', icon: 'fa fa-list-ul', url_key: 'listReport', isFolder: false, parentId: 10, sort: 1, hidden: false, creator: 'admin', createdAt: now, description: '',
+            schema: JSON.stringify({ type: 'page', title: '举报历史', body: '举报历史记录页面' }, null, 2)
+          },
+          { id: 12, label: '封禁管理', icon: 'fa fa-user-times', url_key: 'ban', isFolder: true, parentId: 9, sort: 2, hidden: false, creator: 'admin', createdAt: now, description: '' },
+          { id: 13, label: 'UID封禁', icon: 'fa fa-flash', url_key: 'prohibitList', isFolder: false, parentId: 12, sort: 1, hidden: false, creator: 'admin', createdAt: now, description: '',
+            schema: JSON.stringify({ type: 'page', title: 'UID封禁', body: 'UID 封禁管理页面' }, null, 2)
+          },
+          { id: 14, label: '研发平台', icon: '', url_key: 'development', isFolder: true, parentId: 0, sort: 3, hidden: false, creator: 'admin', createdAt: now, description: '' },
+          { id: 15, label: '日志上报', icon: 'fa fa-sticky-note-o', url_key: 'log', isFolder: false, parentId: 14, sort: 1, hidden: false, creator: 'admin', createdAt: now, description: '',
+            schema: JSON.stringify({ type: 'page', title: '日志上报', body: '日志上报页面' }, null, 2)
+          }
+        ]);
+      }
+
+      // ==================== Mock API ====================
+      function handleApi(url, method, data) {
+        // 获取页面列表（支持 parentId 筛选）
+        if (url.match(/\/api\/pages(\?|$)/) && method === 'get') {
+          var pages = getPages();
+          var allPages = pages;
+          var params = data || {};
+
+          if (params.label) { pages = pages.filter(function(p) { return p.label.indexOf(params.label) !== -1; }); }
+          if (params.parentId !== undefined && params.parentId !== '' && params.parentId !== null) {
+            pages = pages.filter(function(p) { return (p.parentId || 0) === parseInt(params.parentId); });
+          }
+          pages.sort(function(a, b) { return (a.sort || 0) - (b.sort || 0); });
+
+          var items = pages.map(function(p) {
+            return Object.assign({}, p, {
+              fullPath: buildFolderPath(allPages, p.id),
+              pageType: p.isFolder ? '文件夹' : '页面',
+              parentLabel: getParentLabel(allPages, p.parentId)
+            });
+          });
+
+          var pg = parseInt(params.page) || 1;
+          var perPage = parseInt(params.perPage) || 50;
+          return { status: 0, msg: 'ok', data: { items: items.slice((pg - 1) * perPage, pg * perPage), total: items.length } };
+        }
+
+        // 获取单个
+        var getMatch = url.match(/\/api\/pages\/(\d+)$/);
+        if (getMatch && method === 'get') {
+          var found = getPages().find(function(p) { return p.id === parseInt(getMatch[1]); });
+          return found ? { status: 0, msg: 'ok', data: found } : { status: 404, msg: '不存在' };
+        }
+
+        // 新建
+        if (url === '/api/pages' && method === 'post') {
+          var pages = getPages();
+          var newItem = Object.assign({
+            id: getNextId(), hidden: false, sort: 0,
+            creator: 'v_wuhaixu',
+            createdAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
+            description: ''
+          }, data);
+          if (newItem.isFolder === 'true' || newItem.isFolder === true) { newItem.isFolder = true; }
+          else { newItem.isFolder = false; }
+          newItem.parentId = parseInt(newItem.parentId) || 0;
+          if (!newItem.isFolder && !newItem.schema) newItem.schema = '{"type":"page","title":"' + (newItem.label || '新页面') + '","body":"请编辑页面内容"}';
+          pages.push(newItem);
+          savePages(pages);
+          return { status: 0, msg: '创建成功，刷新页面可在导航中看到' };
+        }
+
+        // 更新
+        var putMatch = url.match(/\/api\/pages\/(\d+)$/);
+        if (putMatch && method === 'put') {
+          var pages = getPages();
+          var idx = pages.findIndex(function(p) { return p.id === parseInt(putMatch[1]); });
+          if (idx === -1) return { status: 404, msg: '不存在' };
+          var updates = Object.assign({}, data);
+          if (updates.parentId !== undefined) updates.parentId = parseInt(updates.parentId) || 0;
+          Object.assign(pages[idx], updates, { id: pages[idx].id });
+          savePages(pages);
+          return { status: 0, msg: '更新成功' };
+        }
+
+        // 删除（递归）
+        var delMatch = url.match(/\/api\/pages\/(\d+)$/);
+        if (delMatch && method === 'delete') {
+          var delId = parseInt(delMatch[1]);
+          var pages = getPages();
+          var idsToDelete = [delId].concat(getDescendantIds(pages, delId));
+          pages = pages.filter(function(p) { return idsToDelete.indexOf(p.id) === -1; });
+          savePages(pages);
+          return { status: 0, msg: '删除成功' };
+        }
+
+        // 获取文件夹选项
+        if (url === '/api/folders' && method === 'get') {
+          var allPages = getPages();
+          var folders = [{ label: '/ 顶级', value: 0 }];
+          function addFolders(parentId, prefix) {
+            allPages.filter(function(p) { return p.isFolder && (p.parentId || 0) === parentId; })
+              .sort(function(a, b) { return (a.sort || 0) - (b.sort || 0); })
+              .forEach(function(f) {
+                folders.push({ label: prefix + f.label, value: f.id });
+                addFolders(f.id, prefix + '  ');
+              });
+          }
+          addFolders(0, '');
+          return { status: 0, msg: 'ok', data: { options: folders } };
+        }
+
+        return { status: 404, msg: '接口不存在: ' + url };
+      }
+
+      // ==================== 页面管理 Schema ====================
+      function makePageManageSchema(parentId) {
+        parentId = (parentId !== undefined && parentId !== null) ? parentId : '';
+        var allPages = getPages();
+        var breadcrumb = [];
+        if (parentId !== '' && parentId !== 0) {
+          var chain = [];
+          var cur = allPages.find(function(p) { return p.id === parentId; });
+          while (cur) {
+            chain.unshift(cur);
+            cur = cur.parentId ? allPages.find(function(p) { return p.id === cur.parentId; }) : null;
+          }
+          breadcrumb = [{ type: 'button', label: '全部页面', level: 'link', actionType: 'custom',
+            onClick: function() { window.__setPageParent(0); } }];
+          chain.forEach(function(item, i) {
+            breadcrumb.push({ type: 'tpl', tpl: ' / ' });
+            if (i < chain.length - 1) {
+              breadcrumb.push({ type: 'button', label: item.label, level: 'link', actionType: 'custom',
+                onClick: (function(pid) { return function() { window.__setPageParent(pid); }; })(item.id) });
+            } else {
+              breadcrumb.push({ type: 'tpl', tpl: '<b>' + item.label + '</b>' });
+            }
+          });
+        }
+
+        return {
+          type: 'page', title: '页面管理',
+          toolbar: [
+            { type: 'button', label: '新建页面', level: 'primary', icon: 'fa fa-plus',
+              actionType: 'dialog',
+              dialog: { title: '新建页面', size: 'lg', body: { type: 'form', api: 'post:/api/pages', body: [
+                { type: 'hidden', name: 'isFolder', value: false },
+                { type: 'select', name: 'parentId', label: '所属文件夹', source: 'get:/api/folders', value: parentId || 0, required: true },
+                { type: 'group', body: [
+                  { type: 'input-text', name: 'label', label: '页面名称', required: true },
+                  { type: 'input-text', name: 'url_key', label: 'URL Key', required: true, placeholder: '英文标识，如 userList' }
+                ]},
+                { type: 'group', body: [
+                  { type: 'input-text', name: 'icon', label: '图标', placeholder: 'fa fa-file-o' },
+                  { type: 'input-number', name: 'sort', label: '排序', value: 0 }
+                ]},
+                { type: 'input-text', name: 'description', label: '说明' },
+                { type: 'editor', name: 'schema', label: '页面配置 (amis JSON)', language: 'json', size: 'xxl',
+                  value: '{\n  "type": "page",\n  "title": "新页面",\n  "body": "请编辑页面内容"\n}' }
+              ]}}
+            },
+            { type: 'button', label: '新建文件夹', level: 'info', icon: 'fa fa-folder-open',
+              actionType: 'dialog',
+              dialog: { title: '新建文件夹', body: { type: 'form', api: 'post:/api/pages', body: [
+                { type: 'hidden', name: 'isFolder', value: true },
+                { type: 'select', name: 'parentId', label: '上级目录', source: 'get:/api/folders', value: parentId || 0, required: true },
+                { type: 'input-text', name: 'label', label: '文件夹名称', required: true },
+                { type: 'input-text', name: 'icon', label: '图标', placeholder: 'fa fa-folder' },
+                { type: 'input-text', name: 'url_key', label: 'URL Key', required: true, placeholder: '英文标识' },
+                { type: 'input-number', name: 'sort', label: '排序', value: 0 },
+                { type: 'input-text', name: 'description', label: '说明' }
+              ]}}
+            },
+            { type: 'button', label: '刷新导航', level: 'default', icon: 'fa fa-refresh',
+              actionType: 'custom', onClick: function() { location.reload(); } }
+          ],
+          body: [
+            breadcrumb.length > 0 ? { type: 'wrapper', className: 'b-b p-b-sm m-b-sm', body: breadcrumb } : null,
+            {
+              type: 'crud',
+              api: { method: 'get', url: '/api/pages', data: { parentId: parentId !== '' ? parentId : '${parentId}', label: '${label}' } },
+              syncLocation: false,
+              footerToolbar: ['statistics', 'pagination'],
+              headerToolbar: [
+                { type: 'tpl', tpl: '共 ${count} 项', className: 'v-middle' },
+                'filter-toggler'
+              ],
+              filter: { title: '', mode: 'inline', body: [
+                { type: 'input-text', name: 'label', placeholder: '按名称搜索', clearable: true, size: 'md' },
+                { type: 'submit', label: '搜索', level: 'primary' },
+                { type: 'reset', label: '重置' }
+              ]},
+              columns: [
+                { name: 'id', label: 'ID', width: 70, sortable: true },
+                { name: 'label', label: '页面', type: 'tpl', width: 280,
+                  tpl: '<span><i class="${icon || (isFolder ? \'fa fa-folder text-info\' : \'fa fa-file-o\')}" style="margin-right:6px"></i><b>${label}</b> <span class="text-muted">${fullPath}</span></span>' },
+                { name: 'pageType', label: '页面类型', width: 80 },
+                { name: 'description', label: '说明', width: 150 },
+                { name: 'creator', label: '创建人', width: 100 },
+                { name: 'createdAt', label: '创建时间', width: 160, sortable: true },
+                { type: 'operation', label: '操作', width: 200, buttons: [
+                  { type: 'button', icon: 'fa fa-folder-open', label: '', tooltip: '进入', level: 'link',
+                    hiddenOn: '!this.isFolder', actionType: 'custom',
+                    onClick: function(e, props) { window.__setPageParent(props.data.id); } },
+                  { type: 'button', icon: 'fa fa-paint-brush', label: '', tooltip: '可视化编辑', level: 'link',
+                    hiddenOn: 'this.isFolder', actionType: 'custom',
+                    onClick: function(e, props) { openVisualEditor(props.data.id); } },
+                  { type: 'button', icon: 'fa fa-pencil', label: '', tooltip: '编辑', level: 'link',
+                    actionType: 'dialog',
+                    dialog: { title: '编辑 - ${label}', size: 'lg', body: { type: 'form', api: 'put:/api/pages/${id}', initApi: 'get:/api/pages/${id}', body: [
+                      { type: 'select', name: 'parentId', label: '上级目录', source: 'get:/api/folders', required: true },
+                      { type: 'group', body: [
+                        { type: 'input-text', name: 'label', label: '名称', required: true },
+                        { type: 'input-text', name: 'url_key', label: 'URL Key', required: true }
+                      ]},
+                      { type: 'group', body: [
+                        { type: 'input-text', name: 'icon', label: '图标' },
+                        { type: 'input-number', name: 'sort', label: '排序' }
+                      ]},
+                      { type: 'input-text', name: 'description', label: '说明' },
+                      { type: 'switch', name: 'hidden', label: '从导航隐藏', value: false },
+                      { type: 'editor', name: 'schema', label: '页面配置 (JSON)', language: 'json', size: 'xxl', hiddenOn: 'this.isFolder' }
+                    ]}}
+                  },
+                  { type: 'button', icon: 'fa fa-times', label: '', tooltip: '删除', level: 'link', className: 'text-danger',
+                    actionType: 'ajax', confirmText: '确定删除「${label}」？文件夹会连同所有子项一起删除！', api: 'delete:/api/pages/${id}' }
+                ]}
+              ]
+            }
+          ].filter(Boolean)
+        };
+      }
+
+      // ==================== 管理中心占位页面 ====================
+      function makeAdminPlaceholder(title, icon, desc) {
+        return {
+          type: 'page', title: title,
+          body: { type: 'wrapper', className: 'text-center p-lg', body: [
+            { type: 'tpl', tpl: '<i class="' + icon + '" style="font-size:64px;color:#ccc;display:block;margin-bottom:16px"></i>' },
+            { type: 'tpl', tpl: '<h3 class="text-muted">' + title + '</h3>' },
+            { type: 'tpl', tpl: '<p class="text-muted">' + (desc || '功能开发中...') + '</p>' }
+          ]}
+        };
+      }
+
+      // ==================== 构建 App Schema ====================
+      function buildAppSchema() {
+        var allPages = getPages();
+        var tree = buildTree(allPages, 0);
+        var navPages = treeToAmisPages(tree, '');
+
+        var firstUrl = '/admin/pages';
+        function findFirstPage(nodes, prefix) {
+          for (var i = 0; i < nodes.length; i++) {
+            if (nodes[i].isFolder && nodes[i].children) {
+              var found = findFirstPage(nodes[i].children, prefix + '/' + nodes[i].url_key);
+              if (found) return found;
+            } else if (!nodes[i].isFolder) {
+              return prefix + '/' + nodes[i].url_key;
+            }
+          }
+          return null;
+        }
+        firstUrl = findFirstPage(tree, '') || '/admin/pages';
+
+        var pageNav = navPages.length > 0 ? navPages :
+          [{ label: '暂无页面', children: [{ label: '请先创建', url: '/empty', schema: { type: 'page', body: '请前往管理中心 → 页面管理创建页面' } }] }];
+
+        return {
+          type: 'app',
+          brandName: 'Gravity',
+          logo: '<i class="fa fa-rocket" style="font-size:24px;color:#fff"></i>',
+          header: {
+            type: 'wrapper',
+            className: 'p-none',
+            body: {
+              type: 'flex',
+              className: 'p-x-md',
+              items: [
+                { type: 'tpl', tpl: '<a href="/v2/docs" class="text-white m-r-md" style="opacity:0.8;text-decoration:none">使用文档</a>' },
+                { type: 'tpl', tpl: '<a href="/examples/editor.html" target="_blank" class="text-white m-r-md" style="opacity:0.8;text-decoration:none">Demo</a>' },
+                { type: 'tpl', tpl: '<span class="text-white" style="opacity:0.6;font-size:12px">v_wuhaixu</span>' }
+              ]
+            }
+          },
+          pages: [
+            { label: 'Home', url: '/', redirect: firstUrl }
+          ].concat(pageNav).concat([
+            {
+              label: '管理中心',
+              children: [
+                { label: '页面管理', url: '/admin/pages', icon: 'fa fa-list', schema: makePageManageSchema(0) },
+                { label: '用户管理', url: '/admin/users', icon: 'fa fa-users', schema: makeAdminPlaceholder('用户管理', 'fa fa-users', '管理平台用户、权限分配') },
+                { label: '角色管理', url: '/admin/roles', icon: 'fa fa-id-badge', schema: makeAdminPlaceholder('角色管理', 'fa fa-id-badge', '配置用户角色与权限组') },
+                { label: '能力管理', url: '/admin/perms', icon: 'fa fa-key', schema: makeAdminPlaceholder('能力管理', 'fa fa-key', '管理权限标识 (Permission)') },
+                { label: '标签管理', url: '/admin/tags', icon: 'fa fa-tags', schema: makeAdminPlaceholder('标签管理', 'fa fa-tags', '管理页面与内容标签') },
+                { label: 'Api Mock', url: '/admin/mock', icon: 'fa fa-plug', schema: makeAdminPlaceholder('Api Mock', 'fa fa-plug', '管理 API 假数据') },
+                { label: '组件管理', url: '/admin/components', icon: 'fa fa-cubes', schema: makeAdminPlaceholder('组件管理', 'fa fa-cubes', '管理自定义组件') },
+                { label: 'Functions管理', url: '/admin/functions', icon: 'fa fa-code', schema: makeAdminPlaceholder('Functions管理', 'fa fa-code', '管理自定义 Function') },
+                { label: '通知管理', url: '/admin/notifications', icon: 'fa fa-bell', schema: makeAdminPlaceholder('通知管理', 'fa fa-bell', '管理系统通知') },
+                { label: '操作记录', url: '/admin/records', icon: 'fa fa-history', schema: makeAdminPlaceholder('操作记录', 'fa fa-history', '查看操作日志') },
+                { label: '系统配置', url: '/admin/settings', icon: 'fa fa-cog', schema: makeAdminPlaceholder('系统配置', 'fa fa-cog', '全局系统设置') },
+                { label: '访问统计', url: '/admin/stats', icon: 'fa fa-bar-chart', schema: makeAdminPlaceholder('访问统计', 'fa fa-bar-chart', '查看访问数据统计') }
+              ]
+            }
+          ])
+        };
+      }
+
+      // ==================== 动态切换页面管理目录 ====================
+      window.__setPageParent = function(parentId) {
+        var newSchema = makePageManageSchema(parentId);
+        if (window.__amisInstance) {
+          window.__amisInstance.updateSchema(buildAppSchema());
+          setTimeout(function() { window.__amisInstance.updateProps({ location: window.__hashHistory.location }); }, 50);
+        }
+      };
+
+      // ==================== 启动 ====================
+      try {
+        var historyModule = amisRequire('history');
+        var createHashHistory = historyModule.createHashHistory
+          || (historyModule.default && historyModule.default.createHashHistory);
+        if (!createHashHistory) {
+          for (var k in historyModule) {
+            if (historyModule[k] && typeof historyModule[k].createHashHistory === 'function') {
+              createHashHistory = historyModule[k].createHashHistory; break;
+            }
+          }
+        }
+        if (!createHashHistory) throw new Error('createHashHistory not found');
+        var hashHistory = createHashHistory();
+        window.__hashHistory = hashHistory;
+
+        function normalizeLink(to, loc) {
+          loc = loc || hashHistory.location; to = to || '';
+          if (to && to[0] === '#') to = loc.pathname + loc.search + to;
+          else if (to && to[0] === '?') to = loc.pathname + to;
+          var idx = to.indexOf('?'), idx2 = to.indexOf('#');
+          var pathname = ~idx ? to.substring(0, idx) : ~idx2 ? to.substring(0, idx2) : to;
+          var search = ~idx ? to.substring(idx, ~idx2 ? idx2 : undefined) : '';
+          if (!pathname) pathname = loc.pathname;
+          else if (pathname[0] !== '/' && !/^https?\:\/\//.test(pathname)) {
+            var base = loc.pathname.split('/'); base.pop();
+            var m; while ((m = /^\.\.?\//.exec(pathname))) { if (m[0] === '../') base.pop(); pathname = pathname.substring(m[0].length); }
+            pathname = base.concat(pathname).join('/');
+          }
+          return pathname + search;
+        }
+        function isCurrentUrl(to) {
+          if (!to) return false;
+          var pathname = hashHistory.location.pathname;
+          var link = normalizeLink(to, { pathname: pathname, search: '', hash: '' });
+          return decodeURI(pathname) === link;
+        }
+
+        var amisLib = amisRequire('amis/embed');
+        var amisInstance = amisLib.embed('#root', buildAppSchema(), { location: hashHistory.location }, {
+          theme: 'cxd',
+          updateLocation: function(loc, replace) {
+            loc = normalizeLink(loc);
+            if (loc === 'goBack') return hashHistory.goBack();
+            if (/^https?\:\/\//.test(loc)) { window.location.href = loc; return; }
+            hashHistory[replace ? 'replace' : 'push'](loc);
+          },
+          jumpTo: function(to, action) {
+            if (to === 'goBack') return hashHistory.goBack();
+            to = normalizeLink(to);
+            if (isCurrentUrl(to)) return;
+            if (action && action.actionType === 'url') { action.blank === false ? (window.location.href = to) : window.open(to, '_blank'); return; }
+            if (action && action.blank) { window.open(to, '_blank'); return; }
+            if (/^https?:\/\//.test(to)) window.location.href = to; else hashHistory.push(to);
+          },
+          isCurrentUrl: isCurrentUrl,
+          fetcher: function(api) {
+            return new Promise(function(resolve) {
+              setTimeout(function() {
+                resolve({ status: 200, headers: {}, data: handleApi(api.url, (api.method || 'get').toLowerCase(), api.data) });
+              }, 50);
+            });
+          }
+        });
+        window.__amisInstance = amisInstance;
+        hashHistory.listen(function(state) { amisInstance.updateProps({ location: state.location || state }); });
+      } catch (e) {
+        document.getElementById('root').innerHTML = '<div style="color:red;padding:40px;"><h2>启动失败</h2><pre>' + e.message + '\n' + e.stack + '</pre></div>';
+      }
+    </script>
+  </body>
+</html>

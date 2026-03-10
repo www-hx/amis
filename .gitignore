@@ -17,6 +17,7 @@ _site
 **/esm
 **/lib
 /sdk
+/examples/sdk
 /public
 /gh-pages
 /.vscode/*
